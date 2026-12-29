@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>🏛️ Budget Homes</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * {
@@ -244,6 +246,35 @@
             font-size: 0.85rem;
             text-align: center;
             margin: 10px 0;
+            white-space: pre-line;
+            line-height: 1.5;
+        }
+
+        .retry-btn {
+            margin-top: 10px;
+            padding: 8px 16px;
+            border: none;
+            border-radius: 8px;
+            background: #3b82f6;
+            color: #fff;
+            font-size: 0.85rem;
+            font-weight: 600;
+            cursor: pointer;
+        }
+
+        .video-placeholder {
+            width: 100%;
+            height: 100%;
+            font-size: 0.95rem;
+            text-align: center;
+            padding: 8px;
+        }
+
+        .video-player {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
         }
 
         @media (max-width: 480px) {
@@ -269,21 +300,21 @@
 
             <div class="form-grid">
                 <div class="form-group">
-                    <label>📍 Area</label>
+                    <label for="areaSelect">📍 Area</label>
                     <select id="areaSelect" onchange="handleAreaChange()" disabled>
                         <option value="">Loading from Google Sheets...</option>
                     </select>
                 </div>
 
                 <div class="form-group">
-                    <label>🏗️ Project</label>
+                    <label for="projectSelect">🏗️ Project</label>
                     <select id="projectSelect" onchange="handleProjectChange()" disabled>
                         <option value="">Choose Project</option>
                     </select>
                 </div>
 
                 <div class="form-group">
-                    <label>🏠 Room Type</label>
+                    <label for="roomType">🏠 Room Type</label>
                     <select id="roomType" onchange="updatePriceDisplay()" disabled>
                         <option value="">Choose Type</option>
                     </select>
@@ -300,7 +331,7 @@
                 <div class="loading">Loading media from database...</div>
             </div>
 
-            <button class="cta-btn" onclick="toggleForm()" id="bookBtn" disabled style="opacity: 0.5;">
+            <button class="cta-btn" type="button" onclick="toggleForm()" id="bookBtn" disabled style="opacity: 0.5;">
                 🔄 Loading Database...
             </button>
         </div>
@@ -309,27 +340,27 @@
             <h3>Site Visit Booking</h3>
             <div class="form-grid">
                 <div class="form-group">
-                    <label>👤 Name</label>
-                    <input type="text" id="name" placeholder="Full Name" required>
+                    <label for="name">👤 Name</label>
+                    <input type="text" id="name" placeholder="Full Name" autocomplete="name" required>
                 </div>
                 
                 <div class="form-group">
-                    <label>📱 Mobile</label>
-                    <input type="tel" id="mobile" placeholder="9876543210" required>
+                    <label for="mobile">📱 Mobile</label>
+                    <input type="tel" id="mobile" placeholder="9876543210" autocomplete="tel" inputmode="tel" maxlength="15" required>
                 </div>
 
                 <div class="form-group">
-                    <label>💰 Budget (₹ Lakhs)</label>
+                    <label for="budget">💰 Budget (₹ Lakhs)</label>
                     <input type="number" id="budget" placeholder="50" min="10" step="5" required>
                 </div>
 
                 <div class="date-time-row">
                     <div class="form-group">
-                        <label>📅 Site Visit Date</label>
+                        <label for="visitDate">📅 Site Visit Date</label>
                         <input type="date" id="visitDate" required>
                     </div>
                     <div class="form-group">
-                        <label>🕒 Preferred Time</label>
+                        <label for="visitTime">🕒 Preferred Time</label>
                         <select id="visitTime" required>
                             <option value="">Select Time</option>
                             <option value="10AM">10:00 AM</option>
@@ -344,7 +375,7 @@
                 </div>
 
                 <div class="form-group">
-                    <label>👥 Coming With</label>
+                    <label for="comingWith">👥 Coming With</label>
                     <select id="comingWith" required>
                         <option value="">Select Option</option>
                         <option value="alone">👤 Alone</option>
@@ -356,44 +387,103 @@
                 </div>
 
                 <div class="form-group">
-                    <label>💭 Remarks</label>
+                    <label for="remarks">💭 Remarks</label>
                     <textarea id="remarks" placeholder="Any special requirements?"></textarea>
                 </div>
             </div>
             
-            <button class="cta-btn submit-btn" onclick="submitForm()">✅ Confirm Visit</button>
+            <button class="cta-btn submit-btn" id="submitBtn" type="button" onclick="submitForm()">✅ Confirm Visit</button>
         </div>
     </div>
 
     <script>
         let projectsData = [];
         let currentMedia = [];
-        
+        let isSubmitting = false;
+
         // 🔥 REPLACE WITH YOUR GOOGLE APPS SCRIPT WEB APP URL (handles BOTH GET + POST)
         const SHEET_API_URL = 'https://script.google.com/macros/s/AKfycbxBJiwgb87s90CmZ3u-Oy4fjJ-bR0OosjB1Y9UfE1hwmSafdRneuum5CpxfkrD0mfYx/exec';
 
-        async function loadProjectsData() {
+        const norm = (val) => String(val ?? '').trim();
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function safeUrl(url) {
+            const raw = norm(url);
+            if (!raw) return '';
             try {
-                document.getElementById('priceDisplay').innerHTML = '🔄 Fetching projects...';
-                
+                const parsed = new URL(raw, window.location.href);
+                return (parsed.protocol === 'https:' || parsed.protocol === 'http:') ? parsed.href : '';
+            } catch {
+                return '';
+            }
+        }
+
+        function formatLocalDateInput(date) {
+            const y = date.getFullYear();
+            const m = String(date.getMonth() + 1).padStart(2, '0');
+            const d = String(date.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function fillSelect(selectEl, placeholder, items, labelFn = (x) => x) {
+            const frag = document.createDocumentFragment();
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = '';
+            defaultOpt.textContent = placeholder;
+            frag.appendChild(defaultOpt);
+
+            items.forEach(item => {
+                const option = document.createElement('option');
+                option.value = item.toLowerCase();
+                option.textContent = labelFn(item);
+                frag.appendChild(option);
+            });
+
+            selectEl.innerHTML = '';
+            selectEl.appendChild(frag);
+        }
+
+        function resetSelectionState(message = '👆 Select <strong>all 3 options</strong>') {
+            const priceEl = document.getElementById('priceDisplay');
+            priceEl.innerHTML = message;
+            priceEl.className = 'price-card empty';
+            document.getElementById('mediaGrid').innerHTML = '<div class="loading">Select all options first</div>';
+            currentMedia = [];
+        }
+
+        async function loadProjectsData() {
+            const priceEl = document.getElementById('priceDisplay');
+            const bookBtn = document.getElementById('bookBtn');
+            try {
+                priceEl.textContent = '🔄 Fetching projects...';
+                priceEl.className = 'price-card empty';
+
                 const response = await fetch(SHEET_API_URL);
                 if (!response.ok) throw new Error(`HTTP ${response.status}`);
-                
+
                 const data = await response.json();
-                if (!data || data.error) throw new Error(data.error || 'Invalid response');
-                
+                if (!data || data.error) throw new Error(data?.error || 'Invalid response');
+
                 projectsData = Array.isArray(data) ? data : [];
-                
+
                 if (projectsData.length === 0) {
                     throw new Error('No projects found in database');
                 }
-                
+
                 // Success! Enable interface
                 populateAreas();
-                document.getElementById('bookBtn').disabled = false;
-                document.getElementById('bookBtn').style.opacity = '1';
-                document.getElementById('bookBtn').textContent = '📅 Book Site Visit';
-                
+                resetSelectionState();
+                bookBtn.disabled = false;
+                bookBtn.style.opacity = '1';
+                bookBtn.textContent = '📅 Book Site Visit';
             } catch (error) {
                 console.error('Database error:', error);
                 showError(`❌ Database Error: ${error.message}\n\n1️⃣ Check Apps Script URL\n2️⃣ Verify "Projects" sheet has data\n3️⃣ Redeploy Apps Script`);
@@ -401,136 +491,149 @@
         }
 
         function populateAreas() {
-            const areas = [...new Set(projectsData.map(p => p.Area).filter(Boolean))].sort();
+            const areas = [...new Set(projectsData.map(p => norm(p.Area)).filter(Boolean))].sort();
             const areaSelect = document.getElementById('areaSelect');
-            
-            areaSelect.disabled = false;
-            areaSelect.innerHTML = '<option value="">Choose Area</option>';
-            
-            if (areas.length === 0) {
-                areaSelect.innerHTML = '<option value="">No areas in database</option>';
-                return;
-            }
-            
-            areas.forEach(area => {
-                const option = document.createElement('option');
-                option.value = area.toLowerCase();
-                option.textContent = area;
-                areaSelect.appendChild(option);
-            });
+
+            areaSelect.disabled = areas.length === 0;
+            fillSelect(areaSelect, areas.length === 0 ? 'No areas in database' : 'Choose Area', areas);
         }
 
         function handleAreaChange() {
             const area = document.getElementById('areaSelect').value;
             const projectSelect = document.getElementById('projectSelect');
-            
+            const roomTypeSelect = document.getElementById('roomType');
+
             projectSelect.disabled = !area;
-            projectSelect.innerHTML = '<option value="">Choose Project</option>';
-            document.getElementById('roomType').disabled = true;
-            document.getElementById('roomType').innerHTML = '<option value="">Choose Type</option>';
-            
+            roomTypeSelect.disabled = true;
+            fillSelect(projectSelect, 'Choose Project', []);
+            fillSelect(roomTypeSelect, 'Choose Type', []);
+            resetSelectionState();
+
             if (!area || projectsData.length === 0) return;
-            
+
             const projects = [...new Set(projectsData
-                .filter(p => p.Area && p.Area.toLowerCase() === area)
-                .map(p => p.Project_Name)
+                .filter(p => norm(p.Area).toLowerCase() === area)
+                .map(p => norm(p.Project_Name))
                 .filter(Boolean)
             )].sort();
-            
-            projects.forEach(project => {
-                const option = document.createElement('option');
-                option.value = project.toLowerCase().replace(/\s+/g, '_');
-                option.textContent = project;
-                projectSelect.appendChild(option);
-            });
+
+            fillSelect(projectSelect, 'Choose Project', projects);
         }
 
         function handleProjectChange() {
             const area = document.getElementById('areaSelect').value;
             const project = document.getElementById('projectSelect').value;
             const roomTypeSelect = document.getElementById('roomType');
-            
+
             roomTypeSelect.disabled = !area || !project;
-            roomTypeSelect.innerHTML = '<option value="">Choose Type</option>';
-            
+            fillSelect(roomTypeSelect, 'Choose Type', []);
+            resetSelectionState();
+
             if (!area || !project || projectsData.length === 0) return;
-            
-            const normProject = project.replace(/_/g, ' ').toLowerCase();
+
             const roomTypes = [...new Set(projectsData
-                .filter(p => p.Area && p.Area.toLowerCase() === area && 
-                           p.Project_Name && p.Project_Name.toLowerCase() === normProject)
-                .map(p => p.Room_Type)
+                .filter(p => norm(p.Area).toLowerCase() === area &&
+                             norm(p.Project_Name).toLowerCase() === project)
+                .map(p => norm(p.Room_Type))
                 .filter(Boolean)
             )].sort();
-            
-            roomTypes.forEach(roomType => {
-                const option = document.createElement('option');
-                option.value = roomType.toLowerCase();
-                option.textContent = roomType.toUpperCase();
-                roomTypeSelect.appendChild(option);
-            });
+
+            fillSelect(roomTypeSelect, 'Choose Type', roomTypes, rt => rt.toUpperCase());
         }
 
         function updatePriceDisplay() {
             const area = document.getElementById('areaSelect').value;
-            const projectSelect = document.getElementById('projectSelect');
+            const project = document.getElementById('projectSelect').value;
             const roomType = document.getElementById('roomType').value;
             const priceEl = document.getElementById('priceDisplay');
 
-            if (!area || !projectSelect.value || !roomType || projectsData.length === 0) {
-                priceEl.innerHTML = '👆 Select <strong>all 3 options</strong>';
-                priceEl.className = 'price-card empty';
-                document.getElementById('mediaGrid').innerHTML = '<div class="loading">Select all options first</div>';
+            if (!area || !project || !roomType || projectsData.length === 0) {
+                resetSelectionState();
                 return;
             }
 
-            const normProject = projectSelect.value.replace(/_/g, ' ').toLowerCase();
-            const normRoomType = roomType.toLowerCase();
-            
-            const match = projectsData.find(p => 
-                p.Area && p.Area.toLowerCase() === area &&
-                p.Project_Name && p.Project_Name.toLowerCase() === normProject &&
-                p.Room_Type && p.Room_Type.toLowerCase() === normRoomType
+            const match = projectsData.find(p =>
+                norm(p.Area).toLowerCase() === area &&
+                norm(p.Project_Name).toLowerCase() === project &&
+                norm(p.Room_Type).toLowerCase() === roomType
             );
 
-            if (match && match.Price) {
-                priceEl.innerHTML = `₹<strong>${match.Price}</strong><span style="font-size:0.8rem;display:block;margin-top:4px;">Lakhs / All Inclusive</span>`;
+            if (match && norm(match.Price)) {
+                priceEl.innerHTML = `₹<strong>${escapeHtml(match.Price)}</strong><span style="font-size:0.8rem;display:block;margin-top:4px;">Lakhs / All Inclusive</span>`;
                 priceEl.className = 'price-card';
-                
-                updateMediaGrid(match.Photo_1, match.Photo_2, match.Photo_3, match.Video_1 || '');
-                currentMedia = [match.Photo_1, match.Photo_2, match.Photo_3].filter(Boolean);
+
+                const photos = [safeUrl(match.Photo_1), safeUrl(match.Photo_2), safeUrl(match.Photo_3)];
+                currentMedia = photos;
+                updateMediaGrid(photos, safeUrl(match.Video_1));
             } else {
                 priceEl.innerHTML = '⚠️ No price data found';
                 priceEl.className = 'price-card empty';
+                document.getElementById('mediaGrid').innerHTML = '<div class="loading">No media available</div>';
+                currentMedia = [];
             }
         }
 
-        function updateMediaGrid(p1, p2, p3, vid) {
+        function updateMediaGrid(photos, videoUrl) {
             const mediaGrid = document.getElementById('mediaGrid');
-            mediaGrid.innerHTML = `
-                <div class="media-item" onclick="openImage(0)">
-                    <img src="${p1 || ''}" alt="Photo 1" loading="lazy" onerror="this.style.display='none'; this.parentNode.innerHTML='<div class=\"loading\">No Image</div>'">
-                </div>
-                <div class="media-item" onclick="openImage(1)">
-                    <img src="${p2 || ''}" alt="Photo 2" loading="lazy" onerror="this.style.display='none'; this.parentNode.innerHTML='<div class=\"loading\">No Image</div>'">
-                </div>
-                <div class="media-item" onclick="openImage(2)">
-                    <img src="${p3 || ''}" alt="Photo 3" loading="lazy" onerror="this.style.display='none'; this.parentNode.innerHTML='<div class=\"loading\">No Image</div>'">
-                </div>
-                <div class="media-item" onclick="toggleVideo()">
-                    ${vid ? `
-                        <video class="video-player" style="width:100%; height:100%;" controls preload="metadata">
-                            <source src="${vid}" type="video/mp4">
-                            <div class="video-placeholder">Video not loading</div>
-                        </video>
-                    ` : '<div class="video-placeholder">▶ No Video</div>'}
-                </div>
-            `;
+            const frag = document.createDocumentFragment();
+
+            photos.forEach((src, index) => {
+                const item = document.createElement('div');
+                item.className = 'media-item';
+                if (src) {
+                    const img = document.createElement('img');
+                    img.src = src;
+                    img.alt = `Project Photo ${index + 1}`;
+                    img.loading = 'lazy';
+                    img.addEventListener('error', () => {
+                        item.innerHTML = '<div class="loading">No Image</div>';
+                    }, { once: true });
+                    item.addEventListener('click', () => openImage(index));
+                    item.appendChild(img);
+                } else {
+                    item.innerHTML = '<div class="loading">No Image</div>';
+                }
+                frag.appendChild(item);
+            });
+
+            const videoItem = document.createElement('div');
+            videoItem.className = 'media-item';
+            if (videoUrl) {
+                const video = document.createElement('video');
+                video.className = 'video-player';
+                video.controls = true;
+                video.preload = 'metadata';
+                video.playsInline = true;
+                const source = document.createElement('source');
+                source.src = videoUrl;
+                source.type = 'video/mp4';
+                video.appendChild(source);
+                videoItem.appendChild(video);
+            } else {
+                videoItem.innerHTML = '<div class="video-placeholder">▶ No Video</div>';
+            }
+            frag.appendChild(videoItem);
+
+            mediaGrid.innerHTML = '';
+            mediaGrid.appendChild(frag);
         }
 
         function showError(msg) {
             const priceEl = document.getElementById('priceDisplay');
-            priceEl.innerHTML = `<div class="error-msg">${msg}</div>`;
+            priceEl.innerHTML = '';
+            const box = document.createElement('div');
+            box.className = 'error-msg';
+            box.textContent = msg;
+
+            const retryBtn = document.createElement('button');
+            retryBtn.type = 'button';
+            retryBtn.className = 'retry-btn';
+            retryBtn.textContent = '🔄 Retry';
+            retryBtn.addEventListener('click', loadProjectsData);
+            box.appendChild(document.createElement('br'));
+            box.appendChild(retryBtn);
+
+            priceEl.appendChild(box);
             priceEl.className = 'price-card empty';
             document.getElementById('areaSelect').disabled = true;
             document.getElementById('projectSelect').disabled = true;
@@ -538,39 +641,59 @@
             document.getElementById('bookBtn').disabled = true;
         }
 
+        function getSelectedText(selectId) {
+            const el = document.getElementById(selectId);
+            return el.value ? el.options[el.selectedIndex].text : '';
+        }
+
         // 🔥 POST FORM DATA TO GOOGLE SHEETS
         async function submitForm() {
+            if (isSubmitting) return;
+
             const nameParam = getUrlParameter('name');
             const fields = {
                 customerName: nameParam || 'Direct Visitor',
-                name: document.getElementById('name').value,
-                mobile: document.getElementById('mobile').value,
-                budget: document.getElementById('budget').value,
+                name: document.getElementById('name').value.trim(),
+                mobile: document.getElementById('mobile').value.trim(),
+                budget: document.getElementById('budget').value.trim(),
                 visitDate: document.getElementById('visitDate').value,
                 visitTime: document.getElementById('visitTime').value,
                 comingWith: document.getElementById('comingWith').value,
-                remarks: document.getElementById('remarks').value || '',
-                area: document.getElementById('areaSelect').options[document.getElementById('areaSelect').selectedIndex]?.text || '',
-                project: document.getElementById('projectSelect').options[document.getElementById('projectSelect').selectedIndex]?.text || '',
-                roomType: document.getElementById('roomType').options[document.getElementById('roomType').selectedIndex]?.text || '',
+                remarks: document.getElementById('remarks').value.trim(),
+                area: getSelectedText('areaSelect'),
+                project: getSelectedText('projectSelect'),
+                roomType: getSelectedText('roomType'),
                 url: window.location.href
             };
 
             const required = ['name', 'mobile', 'budget', 'visitDate', 'visitTime', 'comingWith'];
             const missing = required.filter(field => !fields[field]);
-            
+
             if (missing.length > 0) {
                 alert('Please fill: ' + missing.map(f => f.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())).join(', '));
                 return;
             }
 
+            const digitsOnly = fields.mobile.replace(/\D/g, '');
+            if (digitsOnly.length < 10) {
+                alert('Please enter a valid 10-digit mobile number.');
+                document.getElementById('mobile').focus();
+                return;
+            }
+
+            const submitBtn = document.getElementById('submitBtn');
+            const originalText = submitBtn.textContent;
+            isSubmitting = true;
+            submitBtn.disabled = true;
+            submitBtn.textContent = '⏳ Saving...';
+
             try {
-                // POST to SAME Apps Script URL (doPost function)
-                const response = await fetch(SHEET_API_URL, {
+                // POST to SAME Apps Script URL (doPost function). Use text/plain for CORS-safelisted no-cors request.
+                await fetch(SHEET_API_URL, {
                     method: 'POST',
                     mode: 'no-cors',
                     headers: {
-                        'Content-Type': 'application/json',
+                        'Content-Type': 'text/plain;charset=utf-8',
                     },
                     body: JSON.stringify(fields)
                 });
@@ -578,7 +701,7 @@
                 // Reset form
                 document.getElementById('interestForm').classList.remove('open');
                 document.querySelectorAll('#interestForm input:not(#visitDate), #interestForm select:not(#visitTime), #interestForm textarea').forEach(el => el.value = '');
-                
+
                 // Success message
                 const customerMsg = nameParam ? `Welcome back ${nameParam}!` : '';
                 alert(`✅ ${customerMsg}\n\n🎯 SITE VISIT BOOKED!\n\n` +
@@ -588,19 +711,13 @@
                       `💰 Budget: ₹${fields.budget}L\n` +
                       `🏠 ${fields.area} - ${fields.project} (${fields.roomType})\n\n` +
                       `📊 SAVED to Database!\n📞 Call: ${fields.mobile}`);
-                      
-                console.log('🎯 Lead SAVED to Leads sheet:', fields);
-                
-            } catch(error) {
-                // Fallback success (data usually saves despite CORS)
-                document.getElementById('interestForm').classList.remove('open');
-                document.querySelectorAll('#interestForm input:not(#visitDate), #interestForm select:not(#visitTime), #interestForm textarea').forEach(el => el.value = '');
-                
-                alert(`✅ BOOKING CONFIRMED!\n\n👤 ${fields.name}\n📞 ${fields.mobile}\n💰 ₹${fields.budget}L\n\n` +
-                      `📅 ${fields.visitDate} | ${fields.visitTime}\n🏠 ${fields.area}\n\n` +
-                      `📊 Data saved to sheet!\n📞 Call coming soon!`);
-                      
-                console.log('Lead data saved (check Leads sheet):', fields);
+            } catch (error) {
+                console.error('Submit error:', error);
+                alert('❌ Could not submit your booking. Please check your internet connection and try again.');
+            } finally {
+                isSubmitting = false;
+                submitBtn.disabled = false;
+                submitBtn.textContent = originalText;
             }
         }
 
@@ -610,7 +727,7 @@
         }
 
         function setCustomerName() {
-            const nameParam = getUrlParameter('name');
+            const nameParam = norm(getUrlParameter('name'));
             const customerNameEl = document.getElementById('customerName');
             if (nameParam) {
                 const formattedName = nameParam.charAt(0).toUpperCase() + nameParam.slice(1);
@@ -628,26 +745,10 @@
             }
         }
 
-        function toggleVideo() {
-            const video = document.querySelector('.video-player');
-            const placeholder = document.querySelector('.video-placeholder');
-            if (video && placeholder) {
-                if (video.style.display === 'none' || !video.style.display) {
-                    video.style.display = 'block';
-                    placeholder.style.display = 'none';
-                    video.play().catch(() => {});
-                } else {
-                    video.pause();
-                    video.currentTime = 0;
-                    video.style.display = 'none';
-                    placeholder.style.display = 'flex';
-                }
-            }
-        }
-
         function openImage(index) {
-            if (currentMedia[index]) {
-                window.open(currentMedia[index], '_blank');
+            const url = currentMedia[index];
+            if (url) {
+                window.open(url, '_blank', 'noopener,noreferrer');
             }
         }
 
@@ -655,10 +756,13 @@
         document.addEventListener('DOMContentLoaded', function() {
             setCustomerName();
             loadProjectsData();
-            
-            const tomorrow = new Date();
+
+            const today = new Date();
+            const tomorrow = new Date(today);
             tomorrow.setDate(tomorrow.getDate() + 1);
-            document.getElementById('visitDate').value = tomorrow.toISOString().split('T')[0];
+            const visitDateEl = document.getElementById('visitDate');
+            visitDateEl.min = formatLocalDateInput(today);
+            visitDateEl.value = formatLocalDateInput(tomorrow);
         });
     </script>
 </body>

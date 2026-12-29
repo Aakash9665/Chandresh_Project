@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>📱 WhatsApp Messenger</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -30,10 +33,27 @@
 
         /* Header */
         .header {
+            position: relative;
             text-align: center;
             margin-bottom: 20px;
             padding-bottom: 15px;
             border-bottom: 1px solid rgba(255,255,255,0.2);
+        }
+        .back-link {
+            position: absolute;
+            left: 0;
+            top: 2px;
+            color: #f8fafc;
+            text-decoration: none;
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 6px 12px;
+            border-radius: 8px;
+            background: rgba(255,255,255,0.18);
+            border: 1px solid rgba(255,255,255,0.28);
+        }
+        .back-link:hover {
+            background: rgba(255,255,255,0.28);
         }
         .logo {
             font-size: 1.8rem;
@@ -414,6 +434,7 @@
     <div class="container">
         <!-- Header -->
         <div class="header">
+            <a href="Home.html" class="back-link"><i class="fas fa-arrow-left" aria-hidden="true"></i> Home</a>
             <div class="logo">📱 WhatsApp Messenger</div>
             <p class="subtitle">Click any contact to send WhatsApp & auto-delete</p>
         </div>
@@ -422,20 +443,20 @@
         <div class="filters-section">
             <div class="filters-grid">
                 <div class="filter-item">
-                    <label><i class="fas fa-map-marker-alt"></i> Area</label>
+                    <label for="areaSelect"><i class="fas fa-map-marker-alt" aria-hidden="true"></i> Area</label>
                     <select id="areaSelect">
                         <option value="">Loading areas...</option>
                     </select>
                 </div>
                 <div class="filter-item">
-                    <label><i class="fas fa-building"></i> Project</label>
-                    <select id="projectSelect">
+                    <label for="projectSelect"><i class="fas fa-building" aria-hidden="true"></i> Project</label>
+                    <select id="projectSelect" disabled>
                         <option value="">Select Area first</option>
                     </select>
                 </div>
                 <div class="filter-item">
-                    <label><i class="fas fa-home"></i> Room Type</label>
-                    <select id="roomTypeSelect">
+                    <label for="roomTypeSelect"><i class="fas fa-home" aria-hidden="true"></i> Room Type</label>
+                    <select id="roomTypeSelect" disabled>
                         <option value="">Select Project first</option>
                     </select>
                 </div>
@@ -446,10 +467,10 @@
         <div class="candidates-section">
             <div class="section-header">
                 <h3 class="section-title">
-                    <i class="fas fa-users"></i> Fresh Contacts
+                    <i class="fas fa-users" aria-hidden="true"></i> Fresh Contacts
                 </h3>
-                <button class="refresh-btn" onclick="loadCandidates()">
-                    <i class="fas fa-sync-alt"></i> Reload
+                <button class="refresh-btn" id="reloadBtn" type="button" onclick="loadCandidates()">
+                    <i class="fas fa-sync-alt" aria-hidden="true"></i> Reload
                 </button>
             </div>
             <div class="candidates-grid" id="candidatesGrid">
@@ -466,144 +487,203 @@
         const PROJECT_API = 'https://script.google.com/macros/s/AKfycbxBJiwgb87s90CmZ3u-Oy4fjJ-bR0OosjB1Y9UfE1hwmSafdRneuum5CpxfkrD0mfYx/exec';
         const CANDIDATES_API = 'https://script.google.com/macros/s/AKfycbxJguBWEcJKHCM2aIg3tY3GMPwzadf3gmN7ML8p9sDnLYzVRyVV79_LCIcL-Fhd0YnR/exec';
 
-        // Load project filters
+        let projectsData = [];
+        let loadRequestId = 0;
+
+        const norm = (val) => String(val ?? '').trim();
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatWhatsAppPhone(rawPhone) {
+            const digits = String(rawPhone ?? '').replace(/\D/g, '');
+            if (!digits) return '';
+            if (digits.length === 10) return `91${digits}`;
+            if (digits.length === 12 && digits.startsWith('91')) return digits;
+            return digits;
+        }
+
+        function fillSelect(selectEl, placeholder, items) {
+            const frag = document.createDocumentFragment();
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = '';
+            defaultOpt.textContent = placeholder;
+            frag.appendChild(defaultOpt);
+
+            items.forEach(item => {
+                const option = document.createElement('option');
+                option.value = item;
+                option.textContent = item;
+                frag.appendChild(option);
+            });
+
+            selectEl.innerHTML = '';
+            selectEl.appendChild(frag);
+        }
+
+        function showGridState(iconClass, title, subtitle) {
+            document.getElementById('candidatesGrid').innerHTML = `
+                <div class="empty-state">
+                    <i class="${iconClass}" aria-hidden="true"></i>
+                    <div class="title">${escapeHtml(title)}</div>
+                    <div class="subtitle">${escapeHtml(subtitle)}</div>
+                </div>
+            `;
+        }
+
+        // Load project filters once and filter Area -> Project -> Room Type in memory
         async function loadProjectFilters() {
+            const areaSelect = document.getElementById('areaSelect');
             try {
                 const response = await fetch(PROJECT_API);
-                const projects = await response.json();
-                const areas = [...new Set(projects.map(p => p.Area))].sort();
-                document.getElementById('areaSelect').innerHTML = '<option value="">Select Area</option>' + 
-                    areas.map(area => `<option value="${area}">${area}</option>`).join('');
-            } catch(e) {
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                const data = await response.json();
+                projectsData = Array.isArray(data) ? data : [];
+
+                const areas = [...new Set(projectsData.map(p => norm(p.Area)).filter(Boolean))].sort();
+                fillSelect(areaSelect, areas.length ? 'Select Area' : 'No areas found', areas);
+                areaSelect.disabled = areas.length === 0;
+            } catch (e) {
                 console.error('Project API error:', e);
+                fillSelect(areaSelect, 'Error loading areas', []);
+                areaSelect.disabled = true;
             }
         }
 
-        // Area change handler
-        document.getElementById('areaSelect').addEventListener('change', async (e) => {
+        // Area change handler (instant in-memory filter)
+        document.getElementById('areaSelect').addEventListener('change', (e) => {
             const area = e.target.value;
             const projectSelect = document.getElementById('projectSelect');
             const roomTypeSelect = document.getElementById('roomTypeSelect');
-            
-            projectSelect.innerHTML = area ? '<option value="">Loading...</option>' : '<option value="">Select Area first</option>';
-            roomTypeSelect.innerHTML = '<option value="">Select Project first</option>';
-            
-            if (area) {
-                try {
-                    const response = await fetch(`${PROJECT_API}?area=${encodeURIComponent(area)}`);
-                    const projects = await response.json();
-                    projectSelect.innerHTML = '<option value="">Select Project</option>' + 
-                        [...new Set(projects.map(p => p.Project_Name))].map(p => `<option value="${p}">${p}</option>`).join('');
-                } catch(e) {
-                    projectSelect.innerHTML = '<option value="">Error loading projects</option>';
-                }
+
+            fillSelect(roomTypeSelect, 'Select Project first', []);
+            roomTypeSelect.disabled = true;
+
+            if (!area) {
+                fillSelect(projectSelect, 'Select Area first', []);
+                projectSelect.disabled = true;
+                showGridState('fas fa-search', 'Select Filters', 'Choose Area → Project → Room Type');
+                return;
             }
+
+            const projects = [...new Set(
+                projectsData
+                    .filter(p => norm(p.Area) === area)
+                    .map(p => norm(p.Project_Name))
+                    .filter(Boolean)
+            )].sort();
+
+            fillSelect(projectSelect, projects.length ? 'Select Project' : 'No projects found', projects);
+            projectSelect.disabled = projects.length === 0;
+            showGridState('fas fa-search', 'Select Filters', 'Choose Project → Room Type');
         });
 
-        // Project change handler
-        document.getElementById('projectSelect').addEventListener('change', async (e) => {
+        // Project change handler (instant in-memory filter)
+        document.getElementById('projectSelect').addEventListener('change', (e) => {
             const project = e.target.value;
-            const roomTypeSelect = document.getElementById('roomTypeSelect');
             const area = document.getElementById('areaSelect').value;
-            
-            roomTypeSelect.innerHTML = project ? '<option value="">Loading...</option>' : '<option value="">Select Project first</option>';
-            
-            if (project && area) {
-                try {
-                    const response = await fetch(`${PROJECT_API}?area=${encodeURIComponent(area)}&project=${encodeURIComponent(project)}`);
-                    const projectData = await response.json();
-                    const roomTypes = [...new Set(projectData.map(p => p.Room_Type))];
-                    roomTypeSelect.innerHTML = '<option value="">Select Room Type</option>' + 
-                        roomTypes.map(rt => `<option value="${rt}">${rt}</option>`).join('');
-                } catch(e) {
-                    roomTypeSelect.innerHTML = '<option value="">Error loading room types</option>';
-                }
+            const roomTypeSelect = document.getElementById('roomTypeSelect');
+
+            if (!project || !area) {
+                fillSelect(roomTypeSelect, 'Select Project first', []);
+                roomTypeSelect.disabled = true;
+                showGridState('fas fa-search', 'Select Filters', 'Choose Project → Room Type');
+                return;
             }
+
+            const roomTypes = [...new Set(
+                projectsData
+                    .filter(p => norm(p.Area) === area && norm(p.Project_Name) === project)
+                    .map(p => norm(p.Room_Type))
+                    .filter(Boolean)
+            )].sort();
+
+            fillSelect(roomTypeSelect, roomTypes.length ? 'Select Room Type' : 'No room types found', roomTypes);
+            roomTypeSelect.disabled = roomTypes.length === 0;
+            showGridState('fas fa-search', 'Select Filters', 'Choose Room Type to load contacts');
         });
 
         // Load candidates
         document.getElementById('roomTypeSelect').addEventListener('change', loadCandidates);
-        
+
         async function loadCandidates() {
             const area = document.getElementById('areaSelect').value;
             const project = document.getElementById('projectSelect').value;
             const roomType = document.getElementById('roomTypeSelect').value;
-            
+            const reloadBtn = document.getElementById('reloadBtn');
+
             if (!area || !project || !roomType) {
-                document.getElementById('candidatesGrid').innerHTML = `
-                    <div class="empty-state">
-                        <i class="fas fa-search"></i>
-                        <div class="title">Select Filters</div>
-                        <div class="subtitle">Choose Area → Project → Room Type</div>
-                    </div>
-                `;
+                showGridState('fas fa-search', 'Select Filters', 'Choose Area → Project → Room Type');
                 return;
             }
 
-            const grid = document.getElementById('candidatesGrid');
-            grid.innerHTML = `
-                <div class="empty-state">
-                    <i class="fas fa-spinner fa-spin"></i>
-                    <div class="title">Loading...</div>
-                    <div class="subtitle">Fetching top 10 contacts</div>
-                </div>
-            `;
+            const requestId = ++loadRequestId;
+            reloadBtn.disabled = true;
+            showGridState('fas fa-spinner fa-spin', 'Loading...', 'Fetching top 10 contacts');
 
             try {
                 const response = await fetch(CANDIDATES_API);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const candidates = await response.json();
-                
-                if (!candidates || candidates.length === 0) {
-                    grid.innerHTML = `
-                        <div class="empty-state">
-                            <i class="fas fa-check-circle"></i>
-                            <div class="title">All Clear!</div>
-                            <div class="subtitle">No fresh contacts available</div>
-                        </div>
-                    `;
+
+                // Ignore stale responses if filters changed while loading
+                if (requestId !== loadRequestId) return;
+
+                if (!Array.isArray(candidates) || candidates.length === 0) {
+                    showGridState('fas fa-check-circle', 'All Clear!', 'No fresh contacts available');
                     return;
                 }
 
+                const grid = document.getElementById('candidatesGrid');
                 grid.innerHTML = candidates.map((candidate, index) => {
-                    const phone = candidate.Mobile_Num?.toString().replace(/[^0-9]/g, '') || '';
-                    const avatarText = candidate.Name ? candidate.Name[0].toUpperCase() : 'C';
-                    
+                    const rawName = norm(candidate.Name) || 'Candidate';
+                    const rawMobile = norm(candidate.Mobile_Num);
+                    const phone = rawMobile.replace(/\D/g, '');
+                    const avatarText = rawName[0].toUpperCase();
+
                     return `
-                    <div class="candidate-card" data-phone="${phone}" data-name="${candidate.Name || 'Candidate'}" data-index="${index}">
-                        <div class="candidate-avatar">${avatarText}</div>
+                    <div class="candidate-card" data-phone="${escapeHtml(phone)}" data-name="${escapeHtml(rawName)}" data-index="${index}">
+                        <div class="candidate-avatar">${escapeHtml(avatarText)}</div>
                         <div class="candidate-info">
-                            <div class="candidate-name">${candidate.Name || 'Candidate'}</div>
+                            <div class="candidate-name">${escapeHtml(rawName)}</div>
                             <div class="candidate-details">
-                                <div><i class="fas fa-phone"></i>${candidate.Mobile_Num || 'N/A'}</div>
-                                <div><i class="fas fa-home"></i>${roomType} • ${area}</div>
+                                <div><i class="fas fa-phone" aria-hidden="true"></i>${escapeHtml(rawMobile || 'N/A')}</div>
+                                <div><i class="fas fa-home" aria-hidden="true"></i>${escapeHtml(roomType)} • ${escapeHtml(area)}</div>
                             </div>
                         </div>
-                        ${phone ? '<i class="fas fa-whatsapp action-icon whatsapp-icon"></i>' : '<i class="fas fa-phone-slash action-icon no-phone-icon"></i>'}
+                        ${phone
+                            ? '<i class="fab fa-whatsapp action-icon whatsapp-icon" aria-hidden="true"></i>'
+                            : '<i class="fas fa-phone-slash action-icon no-phone-icon" aria-hidden="true"></i>'}
                     </div>`;
                 }).join('');
-            } catch(e) {
-                grid.innerHTML = `
-                    <div class="empty-state">
-                        <i class="fas fa-exclamation-triangle"></i>
-                        <div class="title">Error Loading</div>
-                        <div class="subtitle">Please try again</div>
-                    </div>
-                `;
+            } catch (e) {
+                if (requestId !== loadRequestId) return;
+                showGridState('fas fa-exclamation-triangle', 'Error Loading', 'Please try again');
                 console.error('Load error:', e);
+            } finally {
+                if (requestId === loadRequestId) {
+                    reloadBtn.disabled = false;
+                }
             }
         }
 
         // Click handler
-        document.addEventListener('click', function(e) {
+        document.getElementById('candidatesGrid').addEventListener('click', function(e) {
             const card = e.target.closest('.candidate-card');
             if (!card || card.classList.contains('processing') || card.classList.contains('sent')) return;
-            
+
             const phone = card.dataset.phone;
             const name = card.dataset.name;
             const area = document.getElementById('areaSelect').value;
             const project = document.getElementById('projectSelect').value;
             const roomType = document.getElementById('roomTypeSelect').value;
-            
+
             if (phone && area && project && roomType) {
                 const message = `Hi ${name},
 
@@ -615,7 +695,7 @@
 Reply YES for site visit details!
 
 Budget Homes Team`;
-                
+
                 sendWhatsAppAndDelete(phone, message, card);
             }
         });
@@ -624,59 +704,63 @@ Budget Homes Team`;
         async function sendWhatsAppAndDelete(phone, message, card) {
             card.classList.add('processing');
             const icon = card.querySelector('.whatsapp-icon');
-            if (icon) icon.outerHTML = '<i class="fas fa-spinner fa-spin action-icon processing-icon"></i>';
-            
-            console.log('🔄 Deleting:', phone);
-            
+            if (icon) icon.outerHTML = '<i class="fas fa-spinner fa-spin action-icon processing-icon" aria-hidden="true"></i>';
+
             try {
                 const deleteResponse = await fetch(CANDIDATES_API, {
                     method: 'POST',
-                    headers: { 'Content-Type': 'text/plain' },
+                    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
                     body: JSON.stringify({ action: 'delete', phone: phone })
                 });
-                
+
+                if (!deleteResponse.ok) {
+                    throw new Error(`HTTP ${deleteResponse.status}`);
+                }
+
                 const deleteResult = await deleteResponse.text();
                 let parsedResult;
-                
+
                 try {
                     parsedResult = JSON.parse(deleteResult);
-                } catch(e) {
-                    console.log('Raw response:', deleteResult);
+                } catch {
                     parsedResult = { success: true };
                 }
-                
-                console.log('✅ Deleted:', parsedResult);
-                
+
+                if (parsedResult && parsedResult.success === false) {
+                    throw new Error(parsedResult.error || 'Failed to remove contact');
+                }
+
                 card.classList.remove('processing');
                 card.classList.add('sent');
                 const procIcon = card.querySelector('.processing-icon');
-                if (procIcon) procIcon.outerHTML = '<i class="fas fa-check-circle action-icon sent-icon"></i>';
-                
+                if (procIcon) procIcon.outerHTML = '<i class="fas fa-check-circle action-icon sent-icon" aria-hidden="true"></i>';
+
+                const waPhone = formatWhatsAppPhone(phone);
+                const waUrl = `https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`;
+                window.open(waUrl, '_blank', 'noopener,noreferrer');
+
                 setTimeout(() => {
-                    console.log('📱 Opening WhatsApp:', phone);
-                    window.open(`https://wa.me/91${phone}?text=${encodeURIComponent(message)}`, '_blank');
-                }, 500);
-                
-                setTimeout(() => {
-                    card.style.transition = 'all 0.5s ease';
+                    card.style.transition = 'opacity 0.4s ease, transform 0.4s ease';
                     card.style.opacity = '0';
                     card.style.transform = 'scale(0.8)';
-                    setTimeout(() => card.remove(), 500);
-                }, 2000);
-                
-            } catch(error) {
+                    setTimeout(() => {
+                        card.remove();
+                        if (!document.querySelector('.candidate-card')) {
+                            showGridState('fas fa-check-circle', 'All Clear!', 'Click Reload to fetch more contacts');
+                        }
+                    }, 400);
+                }, 1500);
+            } catch (error) {
                 console.error('❌ Error:', error);
                 card.classList.remove('processing');
                 const procIcon = card.querySelector('.processing-icon');
-                if (procIcon) procIcon.outerHTML = '<i class="fas fa-whatsapp action-icon whatsapp-icon"></i>';
+                if (procIcon) procIcon.outerHTML = '<i class="fab fa-whatsapp action-icon whatsapp-icon" aria-hidden="true"></i>';
                 alert('Error processing request. Please try again.');
             }
         }
 
         // Initialize
-        document.addEventListener('DOMContentLoaded', () => {
-            loadProjectFilters();
-        });
+        document.addEventListener('DOMContentLoaded', loadProjectFilters);
     </script>
 </body>
 </html>

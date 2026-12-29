@@ -1,24 +1,95 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>HH Location Map</title>
+  <link rel="preconnect" href="https://unpkg.com" crossorigin />
+  <link rel="preconnect" href="https://tile.openstreetmap.org" crossorigin />
 
   <!-- Leaflet CSS -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 
   <style>
+    * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: Arial, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     }
     #map {
       height: 100vh;
+      height: 100dvh;
       width: 100%;
+    }
+    .map-controls {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 1000;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255, 255, 255, 0.94);
+      padding: 8px 10px;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+      font-size: 13px;
+    }
+    .map-controls a,
+    .filter-chip {
+      border: 1px solid #cbd5e1;
+      background: #fff;
+      color: #1e293b;
+      padding: 5px 10px;
+      border-radius: 999px;
+      text-decoration: none;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      transition: background-color 0.2s, color 0.2s, border-color 0.2s;
+    }
+    .filter-chip.active {
+      background: #0057ff;
+      color: #fff;
+      border-color: #0057ff;
+    }
+    .filter-chip.active.deinstall {
+      background: #dc2626;
+      border-color: #dc2626;
+    }
+    .dot {
+      display: inline-block;
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      margin-right: 4px;
+    }
+    .map-count {
+      font-size: 12px;
+      color: #475569;
+      font-weight: 600;
+      padding: 0 4px;
+    }
+    @media (max-width: 600px) {
+      .map-controls {
+        top: 8px;
+        right: 8px;
+        left: 52px;
+        justify-content: flex-start;
+      }
     }
   </style>
 </head>
 <body>
+
+<div class="map-controls" role="region" aria-label="Map controls">
+  <a href="Home.html">← Home</a>
+  <button type="button" class="filter-chip active" data-filter="all">All</button>
+  <button type="button" class="filter-chip deinstall" data-filter="De-Installation"><span class="dot" style="background:#dc2626"></span>De-Install</button>
+  <button type="button" class="filter-chip" data-filter="Maintenance-Meter Related"><span class="dot" style="background:#0057ff"></span>Maintenance</button>
+  <span class="map-count" id="markerCount"></span>
+</div>
 
 <div id="map"></div>
 
@@ -46,6 +117,30 @@ const data = [
   { clusterId:"69640977", cwe:"raj bahdur singh", nc:"#N/A", saNo:"SA-03124100", schedule:"04-02-2026", workType:"Maintenance-Meter Related", remark:"REQUESTED PANELIST TO REBOOT THE METER, VS COLLECTED", mobile:"7506166920, 8291132355", lat:19.1218008, lng:72.887478 }
 ];
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function formatMobileLinks(mobile) {
+  if (!mobile) return "-";
+  return String(mobile)
+    .split(",")
+    .map(part => part.trim())
+    .filter(Boolean)
+    .map(num => {
+      const clean = num.replace(/[^0-9+]/g, "");
+      return clean
+        ? `<a href="tel:${escapeHtml(clean)}">${escapeHtml(num)}</a>`
+        : escapeHtml(num);
+    })
+    .join(", ");
+}
+
 // Initialize map
 const map = L.map("map").setView([19.12, 72.85], 12);
 
@@ -53,29 +148,60 @@ L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
   attribution: "© OpenStreetMap contributors"
 }).addTo(map);
 
-// Add markers
-data.forEach(d => {
-  const marker = L.circleMarker([d.lat, d.lng], {
-    radius: 7,
-    color: "#0057ff",
-    fillColor: "#0057ff",
-    fillOpacity: 0.85
-  }).addTo(map);
+const markersLayer = L.featureGroup().addTo(map);
+const markerCountEl = document.getElementById("markerCount");
 
-  marker.bindPopup(`
-    <b>CWE:</b> ${d.cwe}<br>
-    <b>Cluster ID:</b> ${d.clusterId}<br>
-    <b>NC:</b> ${d.nc}<br>
-    <b>SA No:</b> ${d.saNo}<br>
-    <b>Schedule Start:</b> ${d.schedule}<br>
-    <b>Work Type:</b> ${d.workType}<br>
-    <b>Remark:</b> ${d.remark || "-"}<br>
-    <b>Mobile:</b> ${d.mobile}<br><br>
-    <a href="https://www.google.com/maps/dir/?api=1&destination=${d.lat},${d.lng}" target="_blank">
-      👉 Open Directions in Google Maps
-    </a>
-  `);
+function renderMarkers(filter = "all") {
+  markersLayer.clearLayers();
+  const filtered = filter === "all"
+    ? data
+    : data.filter(d => d.workType === filter);
+
+  filtered.forEach(d => {
+    if (typeof d.lat !== "number" || typeof d.lng !== "number") return;
+    const isDeinstall = d.workType === "De-Installation";
+    const markerColor = isDeinstall ? "#dc2626" : "#0057ff";
+
+    const marker = L.circleMarker([d.lat, d.lng], {
+      radius: 7,
+      color: markerColor,
+      fillColor: markerColor,
+      fillOpacity: 0.85
+    });
+
+    marker.bindPopup(`
+      <b>CWE:</b> ${escapeHtml(d.cwe)}<br>
+      <b>Cluster ID:</b> ${escapeHtml(d.clusterId)}<br>
+      <b>NC:</b> ${escapeHtml(d.nc)}<br>
+      <b>SA No:</b> ${escapeHtml(d.saNo)}<br>
+      <b>Schedule Start:</b> ${escapeHtml(d.schedule)}<br>
+      <b>Work Type:</b> ${escapeHtml(d.workType)}<br>
+      <b>Remark:</b> ${escapeHtml(d.remark || "-")}<br>
+      <b>Mobile:</b> ${formatMobileLinks(d.mobile)}<br><br>
+      <a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(d.lat)},${encodeURIComponent(d.lng)}" target="_blank" rel="noopener noreferrer">
+        👉 Open Directions in Google Maps
+      </a>
+    `);
+
+    marker.addTo(markersLayer);
+  });
+
+  markerCountEl.textContent = `${filtered.length} shown`;
+
+  if (markersLayer.getLayers().length > 0) {
+    map.fitBounds(markersLayer.getBounds(), { padding: [40, 40], maxZoom: 15 });
+  }
+}
+
+document.querySelector(".map-controls").addEventListener("click", (e) => {
+  const btn = e.target.closest(".filter-chip");
+  if (!btn) return;
+  document.querySelectorAll(".filter-chip").forEach(chip => chip.classList.remove("active"));
+  btn.classList.add("active");
+  renderMarkers(btn.dataset.filter);
 });
+
+renderMarkers("all");
 </script>
 
 </body>

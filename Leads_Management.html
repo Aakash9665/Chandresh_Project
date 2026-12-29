@@ -4,6 +4,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>📋 Site Visits Dashboard</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+    <link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/flatpickr/dist/flatpickr.min.css" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
@@ -34,10 +38,30 @@
 
         /* Header */
         .header {
+            position: relative;
             background: linear-gradient(135deg, #10b981, #059669);
             padding: 15px 20px;
             text-align: center;
             border-bottom: 1px solid rgba(255,255,255,0.2);
+        }
+
+        .back-link {
+            position: absolute;
+            left: 16px;
+            top: 50%;
+            transform: translateY(-50%);
+            color: #ffffff;
+            text-decoration: none;
+            font-size: 0.85rem;
+            font-weight: 600;
+            padding: 6px 12px;
+            border-radius: 8px;
+            background: rgba(255,255,255,0.18);
+            border: 1px solid rgba(255,255,255,0.3);
+        }
+
+        .back-link:hover {
+            background: rgba(255,255,255,0.28);
         }
 
         .header h1 {
@@ -308,10 +332,20 @@
             background: linear-gradient(135deg, #3b82f6, #1d4ed8);
         }
 
-        .btn-complete,
-        .btn-confirmed,
-        .btn-cancelled {
+        .btn-pending {
+            background: linear-gradient(135deg, #f59e0b, #d97706);
+        }
+
+        .btn-confirmed {
             background: linear-gradient(135deg, #10b981, #059669);
+        }
+
+        .btn-completed {
+            background: linear-gradient(135deg, #2563eb, #1d4ed8);
+        }
+
+        .btn-cancelled {
+            background: linear-gradient(135deg, #ef4444, #dc2626);
         }
 
         .action-btn:hover {
@@ -568,7 +602,8 @@
 <body>
     <div class="container">
         <div class="header">
-            <h1><i class="fas fa-calendar-check"></i> Site Visits Dashboard</h1>
+            <a href="Home.html" class="back-link"><i class="fas fa-arrow-left" aria-hidden="true"></i> Home</a>
+            <h1><i class="fas fa-calendar-check" aria-hidden="true"></i> Site Visits Dashboard</h1>
             <p>Real-time lead management & tracking</p>
         </div>
 
@@ -594,15 +629,15 @@
         <div class="content">
             <div class="filters">
                 <div class="filter-group">
-                    <label>🔍 Search</label>
-                    <input type="text" id="searchInput" placeholder="Name, Mobile, Project..." onkeyup="filterTable()">
+                    <label for="searchInput">🔍 Search</label>
+                    <input type="text" id="searchInput" placeholder="Name, Mobile, Project..." oninput="debouncedFilterTable()">
                 </div>
                 <div class="filter-group">
-                    <label>📅 Date</label>
+                    <label for="dateFilter">📅 Date</label>
                     <input type="date" id="dateFilter" onchange="filterTable()">
                 </div>
                 <div class="filter-group">
-                    <label>Status</label>
+                    <label for="statusFilter">Status</label>
                     <select id="statusFilter" onchange="filterTable()">
                         <option value="">All Status</option>
                         <option value="pending">Pending</option>
@@ -612,7 +647,7 @@
                     </select>
                 </div>
                 <div class="filter-group">
-                    <label>Area</label>
+                    <label for="areaFilter">Area</label>
                     <select id="areaFilter" onchange="filterTable()">
                         <option value="">All Areas</option>
                     </select>
@@ -676,8 +711,10 @@
     <script src="https://cdn.jsdelivr.net/npm/flatpickr"></script>
     <script>
         let allLeads = [];
-        let currentRowId = null;
+        let displayedLeads = [];
         let currentTimestamp = null;
+        let isLoadingLeads = false;
+        let filterDebounceTimer = null;
         const LEADS_API_URL = 'https://script.google.com/macros/s/AKfycbzYPttTzWZbQXtkTHlfixYJxYZ6GXw3sl-tk0T0Aa6jXFeKRDwXY6kUDVjc6TlQdwrA/exec';
 
         // Flatpickr DateTime Picker
@@ -694,99 +731,124 @@
 
         const statusMap = {
             'pending': 'Pending',
-            'confirmed': 'Confirmed', 
+            'confirmed': 'Confirmed',
             'completed': 'Completed',
             'cancelled': 'Cancelled'
         };
 
-        // FIXED: Parse VisitDate_n_Time format: "1/15/2026 12:22:20" or "2026-01-15"
+        const norm = (val) => String(val ?? '').trim();
+
+        function escapeHtml(value) {
+            return String(value ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        function formatLocalDateKey(dateObj) {
+            const y = dateObj.getFullYear();
+            const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+            const d = String(dateObj.getDate()).padStart(2, '0');
+            return `${y}-${m}-${d}`;
+        }
+
+        function formatWhatsAppPhone(rawPhone) {
+            const digits = String(rawPhone ?? '').replace(/\D/g, '');
+            if (!digits) return '';
+            if (digits.length === 10) return `91${digits}`;
+            if (digits.length === 12 && digits.startsWith('91')) return digits;
+            return digits;
+        }
+
+        // Parse VisitDate_n_Time format: "1/15/2026 12:22:20", "2026-01-15", "1/15/2026", or ISO 8601
         function parseVisitDateTime(visitDateTime) {
-            if (!visitDateTime || visitDateTime === '') {
-                return { date: 'Not Set', time: '', raw: '', dateObj: null };
+            const rawStr = norm(visitDateTime);
+            if (!rawStr) {
+                return { date: 'Not Set', time: '', raw: '', dateObj: null, dateKey: '' };
             }
 
             try {
                 let dateObj;
                 let hasTime = false;
 
-                // Check if it contains time (has space and colon)
-                if (visitDateTime.includes(' ') && visitDateTime.includes(':')) {
+                if (rawStr.includes('T')) {
+                    // ISO 8601 format (e.g., "2026-01-15T06:52:20.000Z")
+                    dateObj = new Date(rawStr);
+                    hasTime = true;
+                } else if (rawStr.includes(' ') && rawStr.includes(':') && rawStr.includes('/')) {
                     // Format: "1/15/2026 12:22:20"
-                    const [datePart, timePart] = visitDateTime.split(' ');
-                    const [month, day, year] = datePart.split('/').map(num => parseInt(num));
-                    const [hours, minutes, seconds] = timePart.split(':').map(num => parseInt(num));
-                    
-                    // Create date object manually
+                    const [datePart, timePart] = rawStr.split(' ');
+                    const [month, day, year] = datePart.split('/').map(num => parseInt(num, 10));
+                    const [hours, minutes, seconds] = timePart.split(':').map(num => parseInt(num, 10));
                     dateObj = new Date(year, month - 1, day, hours, minutes, seconds || 0);
                     hasTime = true;
-                } else if (visitDateTime.includes('-')) {
+                } else if (/^\d{4}-\d{2}-\d{2}$/.test(rawStr)) {
                     // Format: "2026-01-15"
-                    const [year, month, day] = visitDateTime.split('-').map(num => parseInt(num));
+                    const [year, month, day] = rawStr.split('-').map(num => parseInt(num, 10));
                     dateObj = new Date(year, month - 1, day);
                     hasTime = false;
-                } else if (visitDateTime.includes('/')) {
+                } else if (rawStr.includes('/')) {
                     // Format: "1/15/2026" (no time)
-                    const [month, day, year] = visitDateTime.split('/').map(num => parseInt(num));
+                    const [month, day, year] = rawStr.split('/').map(num => parseInt(num, 10));
                     dateObj = new Date(year, month - 1, day);
                     hasTime = false;
                 } else {
-                    return { date: 'Invalid', time: '', raw: visitDateTime, dateObj: null };
+                    dateObj = new Date(rawStr);
+                    hasTime = rawStr.includes(':');
                 }
 
-                // Check if date is valid
                 if (isNaN(dateObj.getTime())) {
-                    return { date: 'Invalid', time: '', raw: visitDateTime, dateObj: null };
+                    return { date: 'Invalid', time: '', raw: rawStr, dateObj: null, dateKey: '' };
                 }
 
-                // Format date
                 const formattedDate = dateObj.toLocaleDateString('en-IN', {
                     day: '2-digit',
                     month: 'short',
                     year: 'numeric'
                 });
 
-                // Format time if available
-                let formattedTime = '';
-                if (hasTime) {
-                    formattedTime = dateObj.toLocaleTimeString('en-IN', {
+                const formattedTime = hasTime
+                    ? dateObj.toLocaleTimeString('en-IN', {
                         hour: '2-digit',
                         minute: '2-digit',
                         hour12: true
-                    });
-                }
+                    })
+                    : '';
 
                 return {
                     date: formattedDate,
                     time: formattedTime,
-                    raw: visitDateTime,
-                    dateObj: dateObj
+                    raw: rawStr,
+                    dateObj,
+                    dateKey: formatLocalDateKey(dateObj)
                 };
             } catch (e) {
                 console.error('Parse error:', e, 'Input:', visitDateTime);
-                return { date: 'Error', time: '', raw: visitDateTime, dateObj: null };
+                return { date: 'Error', time: '', raw: rawStr, dateObj: null, dateKey: '' };
             }
         }
 
         // Format timestamp for display
         function formatTimestampDisplay(timestamp) {
-            if (!timestamp || timestamp === '') return 'N/A';
+            const rawStr = norm(timestamp);
+            if (!rawStr) return 'N/A';
 
             try {
-                // Handle both string and Date formats
                 let dateObj;
-                
-                if (timestamp.includes('/') && timestamp.includes(':')) {
-                    // Format: "1/15/2026 12:22:20"
-                    const [datePart, timePart] = timestamp.split(' ');
-                    const [month, day, year] = datePart.split('/').map(num => parseInt(num));
-                    const [hours, minutes, seconds] = timePart.split(':').map(num => parseInt(num));
+
+                if (rawStr.includes('/') && rawStr.includes(':') && !rawStr.includes('T')) {
+                    const [datePart, timePart] = rawStr.split(' ');
+                    const [month, day, year] = datePart.split('/').map(num => parseInt(num, 10));
+                    const [hours, minutes, seconds] = timePart.split(':').map(num => parseInt(num, 10));
                     dateObj = new Date(year, month - 1, day, hours, minutes, seconds || 0);
                 } else {
-                    dateObj = new Date(timestamp);
+                    dateObj = new Date(rawStr);
                 }
 
                 if (isNaN(dateObj.getTime())) {
-                    return timestamp.toString();
+                    return rawStr;
                 }
 
                 return dateObj.toLocaleString('en-IN', {
@@ -798,60 +860,74 @@
                     minute: '2-digit',
                     hour12: true
                 });
-            } catch(e) {
+            } catch (e) {
                 console.error('Timestamp format error:', e);
-                return timestamp.toString();
+                return rawStr;
             }
         }
 
         async function loadLeads() {
+            if (isLoadingLeads) return;
+            isLoadingLeads = true;
             try {
                 const response = await fetch(LEADS_API_URL);
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const data = await response.json();
-                allLeads = Array.isArray(data) ? data.slice().reverse() : [];
-                
-                console.log('Loaded leads:', allLeads.length);
-                
+
+                allLeads = (Array.isArray(data) ? data.slice().reverse() : []).map(lead => ({
+                    ...lead,
+                    _visitInfo: parseVisitDateTime(lead.VisitDate_n_Time),
+                    _submittedInfo: formatTimestampDisplay(lead.Timestamp),
+                    _status: (norm(lead.Status) || 'pending').toLowerCase()
+                }));
+
                 populateAreaFilter();
                 updateStats();
-                renderTable(allLeads);
+                filterTable();
             } catch (error) {
                 console.error('Error:', error);
-                showError('Failed to load data');
+                showError('Failed to load data. Please refresh or try again.');
+            } finally {
+                isLoadingLeads = false;
             }
         }
 
         function populateAreaFilter() {
-            const areas = [...new Set(allLeads.map(l => l.Area).filter(Boolean))];
             const filter = document.getElementById('areaFilter');
-            filter.innerHTML = '<option value="">All Areas</option>';
+            const previousValue = filter.value;
+            const areas = [...new Set(allLeads.map(l => norm(l.Area)).filter(Boolean))].sort();
+
+            const frag = document.createDocumentFragment();
+            const defaultOpt = document.createElement('option');
+            defaultOpt.value = '';
+            defaultOpt.textContent = 'All Areas';
+            frag.appendChild(defaultOpt);
+
             areas.forEach(area => {
                 const option = document.createElement('option');
                 option.value = area;
                 option.textContent = area;
-                filter.appendChild(option);
+                frag.appendChild(option);
             });
+
+            filter.innerHTML = '';
+            filter.appendChild(frag);
+            if (previousValue && areas.includes(previousValue)) {
+                filter.value = previousValue;
+            }
         }
 
         function updateStats() {
             const total = allLeads.length;
-            
-            // Count today's visits
-            const today = new Date();
-            const todayStr = today.toISOString().split('T')[0]; // "2026-01-15"
+            const todayKey = formatLocalDateKey(new Date());
 
-            const todayCount = allLeads.filter(lead => {
-                const visitInfo = parseVisitDateTime(lead.VisitDate_n_Time);
-                if (!visitInfo.dateObj) return false;
-                
-                const visitDateStr = visitInfo.dateObj.toISOString().split('T')[0];
-                return visitDateStr === todayStr;
-            }).length;
-
+            let todayCount = 0;
             const statusCounts = {};
             allLeads.forEach(lead => {
-                const status = lead.Status || 'pending';
-                statusCounts[status] = (statusCounts[status] || 0) + 1;
+                if (lead._visitInfo.dateKey === todayKey) {
+                    todayCount++;
+                }
+                statusCounts[lead._status] = (statusCounts[lead._status] || 0) + 1;
             });
 
             document.getElementById('totalLeads').textContent = total;
@@ -861,52 +937,54 @@
         }
 
         function renderTable(leads) {
+            displayedLeads = leads;
             const tbody = document.getElementById('leadsTableBody');
-            
+
             if (leads.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="8" class="no-data">No site visits found</td></tr>';
                 return;
             }
-            
+
             tbody.innerHTML = leads.map((lead, index) => {
-                const rowId = `row_${index}_${Date.now()}`;
-                const timestampStr = lead.Timestamp ? lead.Timestamp.toString() : '';
-                const visitInfo = parseVisitDateTime(lead.VisitDate_n_Time);
-                const submittedInfo = formatTimestampDisplay(lead.Timestamp);
-                
+                const visitInfo = lead._visitInfo;
+                const status = lead._status;
+                const nextStatus = getNextStatus(status);
+                const statusLabel = statusMap[status] || 'Pending';
+                const statusClass = statusMap[status] ? status : 'pending';
+
                 return `
-                <tr id="${rowId}">
+                <tr>
                     <td>
                         <div class="visit-time">
-                            📅 ${visitInfo.date}${visitInfo.time ? '<br>🕒 ' + visitInfo.time : ''}
+                            📅 ${escapeHtml(visitInfo.date)}${visitInfo.time ? '<br>🕒 ' + escapeHtml(visitInfo.time) : ''}
                         </div>
                         <div class="submitted-time">
-                            📝 ${submittedInfo}
+                            📝 ${escapeHtml(lead._submittedInfo)}
                         </div>
                     </td>
-                    <td><strong>${lead.Name || 'N/A'}</strong></td>
-                    <td><strong>${lead.Mobile || 'N/A'}</strong></td>
-                    <td>${lead.Project || lead.Area || 'N/A'}</td>
-                    <td><strong>₹${lead.Budget || 0}L</strong></td>
-                    <td>${formatComingWith(lead.ComingWith)}</td>
-                    <td><span class="status ${lead.Status || 'pending'}">${statusMap[lead.Status] || 'Pending'}</span></td>
+                    <td><strong>${escapeHtml(norm(lead.Name) || 'N/A')}</strong></td>
+                    <td><strong>${escapeHtml(norm(lead.Mobile) || 'N/A')}</strong></td>
+                    <td>${escapeHtml(norm(lead.Project) || norm(lead.Area) || 'N/A')}</td>
+                    <td><strong>₹${escapeHtml(lead.Budget || 0)}L</strong></td>
+                    <td>${escapeHtml(formatComingWith(lead.ComingWith))}</td>
+                    <td><span class="status ${statusClass}">${escapeHtml(statusLabel)}</span></td>
                     <td>
                         <div class="action-buttons">
-                            <button class="action-btn btn-whatsapp" onclick="sendWhatsApp('${lead.Mobile || ''}', '${lead.Name || ''}')">
-                                <i class="fab fa-whatsapp"></i>
+                            <button type="button" class="action-btn btn-whatsapp" data-action="whatsapp" data-index="${index}">
+                                <i class="fab fa-whatsapp" aria-hidden="true"></i>
                                 <span>WhatsApp</span>
                             </button>
-                            <button class="action-btn btn-call" onclick="makeCall('${lead.Mobile || ''}')">
-                                <i class="fas fa-phone"></i>
+                            <button type="button" class="action-btn btn-call" data-action="call" data-index="${index}">
+                                <i class="fas fa-phone" aria-hidden="true"></i>
                                 <span>Call</span>
                             </button>
-                            <button class="action-btn btn-reschedule" onclick="openRescheduleModal('${rowId}', '${timestampStr}', '${lead.Name || ''}', '${visitInfo.raw || ''}')">
-                                <i class="fas fa-calendar-alt"></i>
+                            <button type="button" class="action-btn btn-reschedule" data-action="reschedule" data-index="${index}">
+                                <i class="fas fa-calendar-alt" aria-hidden="true"></i>
                                 <span>Reschedule</span>
                             </button>
-                            <button class="action-btn ${getStatusBtnClass(lead.Status || 'pending')}" onclick="updateStatus('${rowId}', '${getNextStatus(lead.Status || 'pending')}', '${timestampStr}')">
-                                <i class="fas fa-check-circle"></i>
-                                <span>${getStatusBtnText(lead.Status || 'pending')}</span>
+                            <button type="button" class="action-btn btn-${nextStatus}" data-action="status" data-index="${index}">
+                                <i class="fas fa-check-circle" aria-hidden="true"></i>
+                                <span>${escapeHtml(getStatusBtnText(status))}</span>
                             </button>
                         </div>
                     </td>
@@ -918,68 +996,78 @@
         function formatComingWith(comingWith) {
             const map = {
                 'alone': '👤 Alone',
-                'family': '👨‍👩‍👧‍👦 Family', 
+                'family': '👨‍👩‍👧‍👦 Family',
                 'friends': '👫 Friends',
                 'partner': '💑 Partner',
                 'broker': '🏢 Broker'
             };
-            return map[comingWith?.toLowerCase()] || comingWith || 'N/A';
+            const key = norm(comingWith).toLowerCase();
+            return map[key] || norm(comingWith) || 'N/A';
+        }
+
+        function debouncedFilterTable() {
+            clearTimeout(filterDebounceTimer);
+            filterDebounceTimer = setTimeout(filterTable, 150);
         }
 
         function filterTable() {
-            const search = document.getElementById('searchInput').value.toLowerCase();
+            const search = document.getElementById('searchInput').value.trim().toLowerCase();
             const dateFilter = document.getElementById('dateFilter').value;
-            const statusFilter = document.getElementById('statusFilter').value;
+            const statusFilter = document.getElementById('statusFilter').value.toLowerCase();
             const areaFilter = document.getElementById('areaFilter').value;
-            
-            let filtered = allLeads.filter(lead => {
-                const matchesSearch = !search || 
-                    (lead.Name || '').toLowerCase().includes(search) ||
-                    (lead.Mobile || '').includes(search) ||
-                    (lead.Project || lead.Area || '').toLowerCase().includes(search);
-                
-                let matchesDate = true;
-                if (dateFilter) {
-                    const visitInfo = parseVisitDateTime(lead.VisitDate_n_Time);
-                    if (visitInfo.dateObj) {
-                        const visitDateStr = visitInfo.dateObj.toISOString().split('T')[0];
-                        matchesDate = visitDateStr === dateFilter;
-                    } else {
-                        matchesDate = false;
-                    }
-                }
-                
-                const matchesStatus = !statusFilter || (lead.Status || 'pending') === statusFilter;
-                const matchesArea = !areaFilter || (lead.Area || '') === areaFilter;
-                
+
+            const filtered = allLeads.filter(lead => {
+                const matchesSearch = !search ||
+                    norm(lead.Name).toLowerCase().includes(search) ||
+                    norm(lead.Mobile).toLowerCase().includes(search) ||
+                    (norm(lead.Project) || norm(lead.Area)).toLowerCase().includes(search);
+
+                const matchesDate = !dateFilter || lead._visitInfo.dateKey === dateFilter;
+                const matchesStatus = !statusFilter || lead._status === statusFilter;
+                const matchesArea = !areaFilter || norm(lead.Area) === areaFilter;
+
                 return matchesSearch && matchesDate && matchesStatus && matchesArea;
             });
-            
+
             renderTable(filtered);
         }
 
+        // Event delegation for table action buttons (safe against quotes/XSS)
+        document.getElementById('leadsTableBody').addEventListener('click', (e) => {
+            const btn = e.target.closest('button[data-action]');
+            if (!btn) return;
+            const index = parseInt(btn.dataset.index, 10);
+            const lead = displayedLeads[index];
+            if (!lead) return;
+
+            const action = btn.dataset.action;
+            if (action === 'whatsapp') {
+                sendWhatsApp(lead);
+            } else if (action === 'call') {
+                makeCall(lead.Mobile);
+            } else if (action === 'reschedule') {
+                openRescheduleModal(lead);
+            } else if (action === 'status') {
+                const nextStatus = getNextStatus(lead._status);
+                updateStatus(norm(lead.Timestamp), nextStatus, btn);
+            }
+        });
+
         // MODAL FUNCTIONS
-        function openRescheduleModal(rowId, timestamp, name, visitDateTime) {
-            currentRowId = rowId;
-            currentTimestamp = timestamp;
-            const visitInfo = parseVisitDateTime(visitDateTime);
-            
-            document.getElementById('modalLeadName').textContent = name;
-            document.getElementById('modalCurrentDate').innerHTML = 
+        function openRescheduleModal(lead) {
+            currentTimestamp = norm(lead.Timestamp);
+            const visitInfo = lead._visitInfo;
+
+            document.getElementById('modalLeadName').textContent = norm(lead.Name) || 'Lead';
+            document.getElementById('modalCurrentDate').textContent =
                 `Current: 📅 ${visitInfo.date}${visitInfo.time ? ' | 🕒 ' + visitInfo.time : ''}`;
             document.getElementById('rescheduleModal').style.display = 'block';
-            
-            // Set current date in picker
-            if (visitInfo.dateObj) {
-                datePicker.setDate(visitInfo.dateObj);
-            } else {
-                datePicker.setDate(new Date());
-            }
+
+            datePicker.setDate(visitInfo.dateObj || new Date());
         }
 
         function closeModal() {
             document.getElementById('rescheduleModal').style.display = 'none';
-            currentRowId = null;
             currentTimestamp = null;
         }
 
@@ -989,128 +1077,137 @@
                 alert('Please select a date and time');
                 return;
             }
-            
+            if (!currentTimestamp) {
+                alert('Missing lead reference. Please try again.');
+                return;
+            }
+
             // Convert from flatpickr format "2026-01-20 02:30 PM" to Google Sheets format "1/20/2026 14:30:00"
-            const parts = newDateTime.split(' ');
-            const datePart = parts[0]; // "2026-01-20"
-            const timePart = parts[1]; // "02:30"
-            const period = parts[2]; // "PM"
-            
-            // Parse date
+            const [datePart, timePart, period] = newDateTime.split(' ');
             const [year, month, day] = datePart.split('-');
-            const formattedDate = `${parseInt(month)}/${parseInt(day)}/${year}`;
-            
-            // Parse time
-            let [hours, minutes] = timePart.split(':').map(num => parseInt(num));
-            
+            const formattedDate = `${parseInt(month, 10)}/${parseInt(day, 10)}/${year}`;
+
+            let [hours, minutes] = timePart.split(':').map(num => parseInt(num, 10));
             if (period === 'PM' && hours !== 12) {
                 hours += 12;
             } else if (period === 'AM' && hours === 12) {
                 hours = 0;
             }
-            
+
             const formattedTime = `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00`;
             const newVisitDateTime = `${formattedDate} ${formattedTime}`;
-            
-            console.log('Rescheduling to:', newVisitDateTime);
-            
+
             try {
-                await updateLeadField(currentRowId, currentTimestamp, 'VisitDate_n_Time', newVisitDateTime);
-                
-                setTimeout(() => {
-                    loadLeads();
-                    alert('✅ Visit rescheduled successfully!');
-                }, 500);
-                
+                await updateLeadField(currentTimestamp, 'VisitDate_n_Time', newVisitDateTime);
                 closeModal();
-            } catch(error) {
+                await loadLeads();
+                alert('✅ Visit rescheduled successfully!');
+            } catch (error) {
                 console.error('Reschedule error:', error);
                 alert('Error rescheduling. Please try again.');
             }
         }
 
-        function sendWhatsApp(mobile, name) {
-            if (!mobile) return alert('No mobile number');
-            const message = `Hi ${name}, 
+        function sendWhatsApp(lead) {
+            const waPhone = formatWhatsAppPhone(lead.Mobile);
+            if (!waPhone) {
+                alert('No valid mobile number');
+                return;
+            }
+            const name = norm(lead.Name) || 'there';
+            const visitInfo = lead._visitInfo;
+            const dateStr = visitInfo.date && visitInfo.date !== 'Not Set' ? visitInfo.date : 'To be confirmed';
+            const timeStr = visitInfo.time || 'To be confirmed';
+            const project = norm(lead.Project) || norm(lead.Area);
+
+            const message = `Hi ${name},
 
 ✅ Budget Homes Site Visit Confirmed!
-
-📅 Date: ${new Date().toLocaleDateString('en-IN')}
-⏰ Time: ${new Date().toLocaleTimeString('en-IN', {hour12: true})}
+${project ? `\n🏠 Project: ${project}` : ''}
+📅 Date: ${dateStr}
+⏰ Time: ${timeStr}
 
 Ready to show you your dream home! 🏠✨
 
 Reply YES to confirm!`;
-            window.open(`https://wa.me/${mobile.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(message)}`, '_blank');
+            window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
         }
 
         function makeCall(mobile) {
-            if (mobile) window.open(`tel:${mobile}`);
+            const clean = String(mobile ?? '').replace(/[^0-9+]/g, '');
+            if (clean) window.open(`tel:${clean}`, '_self');
         }
 
-        async function updateStatus(rowId, newStatus, timestamp) {
-            console.log('Updating status:', newStatus, 'for timestamp:', timestamp);
-            await updateLeadField(rowId, timestamp, 'Status', newStatus);
-        }
-
-        async function updateLeadField(rowId, timestamp, field, value) {
-            console.log('Updating field:', field, 'value:', value, 'timestamp:', timestamp);
-            
+        async function updateStatus(timestamp, newStatus, btn) {
+            if (btn) btn.disabled = true;
             try {
-                const response = await fetch(LEADS_API_URL, {
-                    method: 'POST',
-                    headers: { 
-                        'Content-Type': 'application/x-www-form-urlencoded',
-                    },
-                    body: `action=update&timestamp=${encodeURIComponent(timestamp)}&field=${encodeURIComponent(field)}&value=${encodeURIComponent(value)}`
-                });
-                
-                console.log('Update response:', response);
-                
-                if (field === 'Status') {
-                    loadLeads();
-                    setTimeout(() => alert(`✅ ${field} updated to "${value}"`), 300);
-                }
+                await updateLeadField(timestamp, 'Status', newStatus);
+                await loadLeads();
+                alert(`✅ Status updated to "${statusMap[newStatus] || newStatus}"`);
             } catch (error) {
-                console.error('Update error:', error);
-                throw error;
+                console.error('Status update error:', error);
+                alert('Failed to update status. Please try again.');
+            } finally {
+                if (btn) btn.disabled = false;
             }
         }
 
-        function getStatusBtnClass(status) {
-            const nextStatus = getNextStatus(status);
-            return `btn-${nextStatus}`;
+        async function updateLeadField(timestamp, field, value) {
+            const response = await fetch(LEADS_API_URL, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded',
+                },
+                body: `action=update&timestamp=${encodeURIComponent(timestamp)}&field=${encodeURIComponent(field)}&value=${encodeURIComponent(value)}`
+            });
+
+            if (!response.ok) {
+                throw new Error(`HTTP ${response.status}`);
+            }
         }
 
         function getStatusBtnText(status) {
-            return getNextStatus(status).charAt(0).toUpperCase() + getNextStatus(status).slice(1);
+            const next = getNextStatus(status);
+            return next.charAt(0).toUpperCase() + next.slice(1);
         }
 
         function getNextStatus(status) {
             const sequence = ['pending', 'confirmed', 'completed'];
             const currentIndex = sequence.indexOf(status);
+            if (currentIndex === -1) return 'pending';
             return currentIndex < sequence.length - 1 ? sequence[currentIndex + 1] : 'cancelled';
         }
 
         function showError(message) {
             document.getElementById('leadsTableBody').innerHTML = `
                 <tr><td colspan="8" class="no-data">
-                    <i class="fas fa-exclamation-triangle" style="color: #f59e0b; font-size: 2rem; margin-bottom: 10px;"></i>
-                    ${message}
+                    <i class="fas fa-exclamation-triangle" style="color: #f59e0b; font-size: 2rem; margin-bottom: 10px; display: block;" aria-hidden="true"></i>
+                    ${escapeHtml(message)}
                 </td></tr>
             `;
         }
 
-        // Close modal on outside click
-        window.onclick = function(event) {
+        // Close modal on outside click or Escape key
+        document.addEventListener('click', (event) => {
             const modal = document.getElementById('rescheduleModal');
-            if (event.target == modal) {
+            if (event.target === modal) {
                 closeModal();
             }
-        }
+        });
 
-        // Auto-refresh every 30 seconds
-        setInterval(loadLeads, 30000);
+        document.addEventListener('keydown', (event) => {
+            if (event.key === 'Escape' && document.getElementById('rescheduleModal').style.display === 'block') {
+                closeModal();
+            }
+        });
+
+        // Auto-refresh every 30 seconds only when tab is visible and modal is closed
+        setInterval(() => {
+            if (!document.hidden && !currentTimestamp) {
+                loadLeads();
+            }
+        }, 30000);
+
         document.addEventListener('DOMContentLoaded', loadLeads);
     </script>
 </body>
